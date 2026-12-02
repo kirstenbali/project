@@ -143,6 +143,34 @@ def clear_districts():
     st.session_state.pop("queue_add", None)
 
 
+def district_area_names(frame):
+    """Use the recorded parent areas, without guessing a district's name."""
+    names = {}
+    pairs = frame[["Report_District_No", "Area_Name"]].dropna().drop_duplicates()
+    for raw_id, raw_area in pairs.itertuples(index=False, name=None):
+        identifier, area = district_key(raw_id), str(raw_area).strip()
+        if identifier and area:
+            names.setdefault(identifier, set()).add(area)
+    return names
+
+
+def district_label(value):
+    identifier = district_key(value)
+    if not identifier:
+        return "No reporting district recorded"
+    areas = sorted(district_names.get(identifier, ()))
+    if len(areas) > 1:
+        return f"Multiple recorded areas: {' / '.join(areas)} (RD {identifier})"
+    area = areas[0] if areas else "Area not recorded"
+    return f"{area} (RD {identifier})"
+
+
+def display_districts(frame):
+    return frame.assign(Report_District_No=frame["Report_District_No"].map(district_label)).rename(
+        columns={"Report_District_No": "Reporting district"}
+    )
+
+
 def summary(spec):
     parts = []
     for label, values in [("Areas", spec.areas), ("Districts", spec.districts),
@@ -156,6 +184,8 @@ def summary(spec):
                 parts.append("All days")
             elif label == "Offenses":
                 parts.append(f"Offenses: {', '.join(offense_display[value] for value in values)}")
+            elif label == "Districts":
+                parts.append(f"Districts: {', '.join(map(district_label, values))}")
             else:
                 parts.append(f"{label}: {', '.join(map(str, values))}")
     if spec.start_date is not None:
@@ -182,6 +212,7 @@ if nibrs.empty or nibrs["Date_Occurred"].dropna().empty:
     st.stop()
 
 all_areas = options(nibrs["Area_Name"])
+district_names = district_area_names(nibrs)
 date_min = nibrs["Date_Occurred"].min().date()
 date_max = nibrs["Date_Occurred"].max().date()
 with st.sidebar:
@@ -192,7 +223,8 @@ with st.sidebar:
                            key="filter_areas", on_change=clear_districts)
     district_source = nibrs[nibrs["Area_Name"].isin(areas)]
     district_options = sorted({district_key(v) for v in district_source["Report_District_No"].dropna()})
-    districts = st.multiselect("Reporting district", district_options, key="filter_districts")
+    districts = st.multiselect("Reporting district", district_options, format_func=district_label,
+                               key="filter_districts")
     use_dates = st.checkbox("Limit occurrence dates", key="filter_use_dates")
     dates = st.date_input("Occurrence date range", value=(date_min, date_max),
                          min_value=date_min, max_value=date_max,
@@ -288,14 +320,14 @@ with when:
     st.caption(f"{int(filtered['occurrence_hour'].isna().sum()):,} selected rows lack a valid hour and are excluded from time charts.")
 with where:
     st.subheader("District activity")
-    district_table = district_activity(filtered)
+    district_table = display_districts(district_activity(filtered))
     st.dataframe(district_table.style.format({"share_of_selection": "{:.1%}", "valid_coordinate_share": "{:.1%}"}), hide_index=True)
     st.caption(f"{metrics['rows_missing_district']:,} selected rows have no district and are excluded from the district table.")
     st.subheader("Geographic coverage")
     geo = geographic_subset(filtered, coords_only)
     st.write(f"{len(geo):,} rows in the geographic subset; {len(filtered):,} remain in the headline denominator.")
     coverage = geo.groupby("Report_District_No", dropna=False).size().rename("geographic_rows").reset_index()
-    st.dataframe(coverage, hide_index=True)
+    st.dataframe(display_districts(coverage), hide_index=True)
     st.caption("Map cells are approximate; no exact individual coordinates or street addresses are displayed or exported.")
 with queue_tab:
     st.subheader("Districts for human planning review")
@@ -305,7 +337,7 @@ with queue_tab:
     # Drop stale selections after any filter change.
     if "queue_add" in st.session_state:
         st.session_state.queue_add = [v for v in st.session_state.queue_add if v in choices]
-    chosen = st.multiselect("Choose a district to add", choices, key="queue_add")
+    chosen = st.multiselect("Choose a district to add", choices, format_func=district_label, key="queue_add")
     queue = st.session_state.setdefault("queue", [])
     if st.button("Add selected district(s)", disabled=not chosen):
         by_id = {district_key(row["Report_District_No"]): row for row in candidates.to_dict("records")}
@@ -314,19 +346,22 @@ with queue_tab:
             if row is None:
                 continue
             row["Report_District_No"] = identifier
+            row["district_label"] = district_label(identifier)
             row["added_at_utc"] = pd.Timestamp.now(tz="UTC").isoformat()
             queue[:] = [old for old in queue if district_key(old["Report_District_No"]) != identifier]
             queue.append(row)
         st.rerun()
     if queue:
         queue_frame = pd.DataFrame(queue)
-        st.dataframe(queue_frame, hide_index=True)
-        remove = st.multiselect("Districts to remove", [row["Report_District_No"] for row in queue], key="queue_remove")
+        st.dataframe(display_districts(queue_frame.drop(columns="district_label", errors="ignore")), hide_index=True)
+        remove = st.multiselect("Districts to remove", [row["Report_District_No"] for row in queue],
+                                format_func=district_label, key="queue_remove")
         if st.button("Remove selected districts", disabled=not remove):
             queue[:] = [row for row in queue if row["Report_District_No"] not in remove]
             st.session_state.pop("queue_remove", None)
             st.rerun()
         export = queue_frame.copy()
+        export["district_label"] = export["Report_District_No"].map(district_label)
         export["limitations"] = "Recorded offenses, not risk or causal evidence. Overlapping cues. Human review required."
         st.download_button("Download review queue CSV", export.to_csv(index=False).encode("utf-8"),
                            file_name="halo_review_queue.csv", mime="text/csv")
@@ -355,6 +390,7 @@ with notes:
     st.markdown("""
 - **Offense rows:** records in the current filtered NIBRS table.
 - **Unique cases:** distinct nonmissing case IDs; multiple offenses can belong to one case.
+- **Reporting districts:** labels show the recorded LAPD area followed by the district ID. A LAPD area can contain multiple reporting districts.
 - **Cues:** contextual flags for planning review, not recommendations or proof that a resource will help.
 - **Coverage:** valid-coordinate rows / all selected rows. The coordinate toggle never changes non-geographic totals.
 - **Time blocks:** Overnight 00–05, Morning 06–11, Afternoon 12–17, Evening 18–23. Separated blocks remain separate.
