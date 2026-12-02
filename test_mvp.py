@@ -5,6 +5,7 @@ import pytest
 from streamlit.testing.v1 import AppTest
 from streamlit import cache_data
 import backend_analysis as b
+from district_population import add_district_rates, load_district_population
 
 
 def fixture():
@@ -96,6 +97,9 @@ def test_district_labels_name_areas_without_changing_filter_keys():
         tables = [table.value for table in app.dataframe if 'Reporting district' in table.value]
         assert len(tables) == 2
         assert all(table['Reporting district'].tolist() == ['Central (RD 0101)'] for table in tables)
+        rates = next(table for table in tables if 'offenses_per_100k' in table)
+        assert rates.iloc[0].population_2020 == 4494
+        assert rates.iloc[0].offenses_per_100k == pytest.approx(2 * 100_000 / 4494)
 
 
 def test_district_labels_flag_conflicting_area_names():
@@ -114,6 +118,22 @@ def test_district_labels_flag_conflicting_area_names():
             ]
     finally:
         cache_data.clear()
+
+
+def test_district_population_reference_and_rate_suppression():
+    population = load_district_population()
+    assert (len(population), sum(population.values())) == (1134, 3899064)
+    assert population['0101'] == 4494
+    activity = pd.DataFrame({'Report_District_No': ['0101', '0102', '0103', '01', '0105'],
+                             'offense_rows': [4, 5, 7, 9, 0]})
+    geo = {'0101': {'Central'}, '0103': {'Central', 'West LA'}}
+    rates = add_district_rates(activity, {'0101': 400, '0102': 0, '0103': 700, '0105': 300}, geo, ['Central'])
+    assert rates['offenses_per_100k'].iloc[0] == 1000
+    assert rates['offenses_per_100k'].iloc[1:4].isna().all()
+    assert rates['offenses_per_100k'].iloc[4] == 0
+    assert rates['population_note'].iloc[1:4].tolist() == [
+        'Zero 2020 residents', 'Area filter covers only part of this district', 'No matching 2020 population'
+    ]
 
 
 def test_widgets_reset_queue_remove_and_empty():

@@ -18,6 +18,7 @@ from backend_analysis import (
 )
 
 from map_analysis import heatmap_cells, map_cell_polygons
+from district_population import SOURCE as DISTRICT_POPULATION_SOURCE, add_district_rates, load_district_population
 
 ROOT = Path(__file__).resolve().parent
 
@@ -320,8 +321,27 @@ with when:
     st.caption(f"{int(filtered['occurrence_hour'].isna().sum()):,} selected rows lack a valid hour and are excluded from time charts.")
 with where:
     st.subheader("District activity")
-    district_table = display_districts(district_activity(filtered))
-    st.dataframe(district_table.style.format({"share_of_selection": "{:.1%}", "valid_coordinate_share": "{:.1%}"}), hide_index=True)
+    district_table = district_activity(filtered)
+    district_formats = {"share_of_selection": "{:.1%}", "valid_coordinate_share": "{:.1%}"}
+    district_columns = {}
+    try:
+        district_table = add_district_rates(district_table, load_district_population(), district_names, areas)
+    except (OSError, ValueError, KeyError):
+        st.warning("The district population reference could not be loaded. Offense counts are still shown.")
+    else:
+        st.caption("Recorded offenses per 100,000 = offense rows matching your filters ÷ estimated 2020 residents × 100,000. "
+                   "This is not annualized or a measure of current resident risk. Small populations can produce large values, "
+                   "and the denominator does not include commuters or visitors. "
+                   f"Estimates assign Census blocks to district boundaries by block internal point. [Population source]({DISTRICT_POPULATION_SOURCE}).")
+        st.caption(f"2020 population matched for {district_table['population_2020'].notna().sum():,} of "
+                   f"{len(district_table):,} displayed district codes. A blank rate has a reason in the Rate note column.")
+        district_columns = {
+            "population_2020": st.column_config.NumberColumn("Est. 2020 residents", format="localized"),
+            "offenses_per_100k": st.column_config.NumberColumn("Recorded offenses per 100k", format="%.1f"),
+            "population_note": "Rate note",
+        }
+    st.dataframe(display_districts(district_table).style.format(district_formats),
+                 column_config=district_columns, hide_index=True)
     st.caption(f"{metrics['rows_missing_district']:,} selected rows have no district and are excluded from the district table.")
     st.subheader("Geographic coverage")
     geo = geographic_subset(filtered, coords_only)
