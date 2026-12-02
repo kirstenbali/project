@@ -329,18 +329,30 @@ with where:
     except (OSError, ValueError, KeyError):
         st.warning("The district population reference could not be loaded. Offense counts are still shown.")
     else:
+        if use_dates:
+            rate_period = f"{dates[0]:%b %d, %Y} to {dates[-1]:%b %d, %Y}"
+        else:
+            rate_period = f"All available dates (dataset through {date_max:%b %d, %Y})"
+        st.markdown(f"**Rate period:** {rate_period}. **Not annualized.**")
+        matched_dates = filtered["Date_Occurred"].dropna()
+        if not matched_dates.empty:
+            st.caption(f"Matching dated records: {matched_dates.min():%b %d, %Y} to {matched_dates.max():%b %d, %Y}.")
         st.caption("Recorded offenses per 100,000 = offense rows matching your filters ÷ estimated 2020 residents × 100,000. "
-                   "This is not annualized or a measure of current resident risk. Small populations can produce large values, "
+                   "This is not a measure of current resident risk. Small populations can produce large values, "
                    "and the denominator does not include commuters or visitors. "
                    f"Estimates assign Census blocks to district boundaries by block internal point. [Population source]({DISTRICT_POPULATION_SOURCE}).")
         st.caption(f"2020 population matched for {district_table['population_2020'].notna().sum():,} of "
                    f"{len(district_table):,} displayed district codes. A blank rate has a reason in the Rate note column.")
         district_columns = {
             "population_2020": st.column_config.NumberColumn("Est. 2020 residents", format="localized"),
-            "offenses_per_100k": st.column_config.NumberColumn("Recorded offenses per 100k", format="%.1f"),
+            "offenses_per_100k": st.column_config.NumberColumn("Offenses per 100k (selected period)", format="%.1f"),
             "population_note": "Rate note",
         }
-    st.dataframe(display_districts(district_table).style.format(district_formats),
+    district_display = display_districts(district_table)
+    leading = ["Reporting district", "offense_rows", "population_2020", "offenses_per_100k", "population_note"]
+    present = [col for col in leading if col in district_display]
+    district_display = district_display[present + [col for col in district_display if col not in present]]
+    st.dataframe(district_display.style.format(district_formats),
                  column_config=district_columns, hide_index=True)
     st.caption(f"{metrics['rows_missing_district']:,} selected rows have no district and are excluded from the district table.")
     st.subheader("Geographic coverage")
