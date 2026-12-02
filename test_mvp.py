@@ -3,6 +3,7 @@ from unittest.mock import patch
 import pandas as pd
 import pytest
 from streamlit.testing.v1 import AppTest
+from streamlit import cache_data
 import backend_analysis as b
 
 
@@ -81,6 +82,40 @@ def test_district_identifiers_preserve_zeros():
     assert queue.iloc[0].offense_rows==2
 
 
+def test_district_labels_name_areas_without_changing_filter_keys():
+    with patch.object(b, 'load_clean_data', side_effect=loader):
+        app = AppTest.from_file(str(Path(__file__).with_name('dashboard.py'))).run(timeout=30)
+        district = widget(app, 'multiselect', 'Reporting district')
+        assert district.options == ['Central (RD 0101)', 'Central (RD 0102)', 'West LA (RD 0901)']
+        district.set_value(['0101']).run()
+        assert not app.exception
+        assert widget(app, 'multiselect', 'Reporting district').value == ['0101']
+        assert number(app, 'Selected offense rows') == 2
+        assert widget(app, 'multiselect', 'Choose a district to add').options == ['Central (RD 0101)']
+        assert any('Districts: Central (RD 0101)' in caption.value for caption in app.caption)
+        tables = [table.value for table in app.dataframe if 'Reporting district' in table.value]
+        assert len(tables) == 2
+        assert all(table['Reporting district'].tolist() == ['Central (RD 0101)'] for table in tables)
+
+
+def test_district_labels_flag_conflicting_area_names():
+    def ambiguous_loader(path, dataset):
+        data = loader(path, dataset)
+        data['Report_District_No'] = ['0101', '0101', '0102', '0101']
+        return data
+
+    cache_data.clear()
+    try:
+        with patch.object(b, 'load_clean_data', side_effect=ambiguous_loader):
+            app = AppTest.from_file(str(Path(__file__).with_name('dashboard.py'))).run(timeout=30)
+            assert not app.exception
+            assert widget(app, 'multiselect', 'Reporting district').options == [
+                'Multiple recorded areas: Central / West LA (RD 0101)', 'Central (RD 0102)'
+            ]
+    finally:
+        cache_data.clear()
+
+
 def test_widgets_reset_queue_remove_and_empty():
     with patch.object(b,'load_clean_data',side_effect=loader):
         app=AppTest.from_file(str(Path(__file__).with_name('dashboard.py'))).run(timeout=30)
@@ -101,6 +136,8 @@ def test_widgets_reset_queue_remove_and_empty():
         assert not app.exception
         queue=app.session_state['queue']
         assert len(queue)==1 and queue[0]['Report_District_No']=='0101'
+        assert queue[0]['district_label']=='Central (RD 0101)'
+        assert widget(app, 'multiselect', 'Districts to remove').options == ['Central (RD 0101)']
         assert queue[0]['offense_rows']==2
         assert 'LAT' not in queue[0] and 'LON' not in queue[0]
         widget(app,'button','Add selected district(s)').click().run()
