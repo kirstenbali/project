@@ -11,9 +11,8 @@ Rather than reviewing thousands of individual records, the user can use this das
 
 ## Live App
 https://project-bkecyaazl753e63swhydwx.streamlit.app/
-
 ## Demo Video
-https://drive.google.com/file/d/1Ots6movaMRTyU1lQ3gVSYFBvezjr3H90/view?usp=sharing
+ https://drive.google.com/file/d/1to-zZnfn78PAlcF-nHS_UHGspe1eyqpi/view?usp=sharing 
 
 ## Run locally
 
